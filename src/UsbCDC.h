@@ -1134,8 +1134,8 @@ private:
 };
 
 // Static member definitions (inline for C++17, allows header inclusion from multiple TUs)
-inline uint8_t USBSerial::udd_ep_out_cache_buffer[7][64];
-inline uint8_t USBSerial::udd_ep_in_cache_buffer[7][64];
+alignas(4) inline uint8_t USBSerial::udd_ep_out_cache_buffer[7][64];
+alignas(4) inline uint8_t USBSerial::udd_ep_in_cache_buffer[7][64];
 inline uint8_t USBSerial::EndPoints[] = {
     USB_ENDPOINT_TYPE_CONTROL,  // EP0
     (USB_ENDPOINT_TYPE_INTERRUPT | USB_ENDPOINT_IN(0)),   // EP1 - ACM notify
