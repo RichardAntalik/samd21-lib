@@ -143,7 +143,11 @@ public:
 
     // =====================================================================
     // PWM: use_pwm() - Configure the pin as a PWM output and set the PWM
-    // period on its primary timer. Duty is set separately with duty()
+    // period on its primary timer. Timers are shared across pins: the last
+    // use_pwm() call on a timer defines its period and re-initializes the
+    // timer, which resets the other outputs' compare values to 0 - call
+    // duty() again on the other pins of that timer after a re-init.
+    // Duty is set separately with duty()
     // (safe to call repeatedly at runtime, glitch-free on TCC).
     // freq_hz == 0 selects the timer's maximum period. Returns the pin for
     // chaining: chip.PA08.use_pwm(150470).duty(0.0f)
@@ -163,10 +167,6 @@ public:
         const uint8_t tval = static_cast<uint8_t>(t);
 
         enable_timer_clock(t); // before writing any timer register
-        if (rm.reserve_timer(t) != Status::OK) {
-            rm.release_pmux(pin_map_index(), PinNum & 1);
-            return *const_cast<Pin*>(this);
-        }
         enable_timer_gclk(t);  // route GCLK0 (48 MHz) to the timer's channel
 
         // Mux the pin to this timer output's function (E or F, per pin map).

@@ -379,10 +379,11 @@ inline void USBDevice_SAMD21::reset() {
 }
 
 inline void USBDevice_SAMD21::calibrate() {
-    // INTENTIONALLY HARDCODED - bad chips out there!
-    usb.PADCAL.bit.TRANSP = 29;
-    usb.PADCAL.bit.TRANSN = 5;
-    usb.PADCAL.bit.TRIM   = 3;
+    // Factory trim values from OTP4 fuses (FUSES4 register)
+    uint32_t fuses = *(volatile uint32_t*)USB_FUSES_TRIM_ADDR;
+    usb.PADCAL.bit.TRIM   = (fuses & USB_FUSES_TRIM_Msk)   >> USB_FUSES_TRIM_Pos;
+    usb.PADCAL.bit.TRANSP = (fuses & USB_FUSES_TRANSP_Msk) >> USB_FUSES_TRANSP_Pos;
+    usb.PADCAL.bit.TRANSN = (fuses & USB_FUSES_TRANSN_Msk) >> USB_FUSES_TRANSN_Pos;
 }
 
 // ============================================================================

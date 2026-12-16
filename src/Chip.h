@@ -196,8 +196,11 @@ public:
         while (!(sysctrl->PCLKSR.reg & SYSCTRL_PCLKSR_DFLLRDY)) {}
 
         // Write Coarse + Fine calibration
-        // INTENTIONALLY HARDCODED!!! There are bad chips out there!
-        sysctrl->DFLLVAL.reg = SYSCTRL_DFLLVAL_FINE(512) | SYSCTRL_DFLLVAL_COARSE(0x1D);
+        // Per-chip DFLL48M coarse from NVM Software Calibration Area (OTP4 bits 63:58),
+        // blank-fuse fallback 0x1F; FINE 0x1FF — matches uf2-samdx1's crystal-less setup.
+        uint32_t coarse = (*(volatile uint32_t*)(NVMCTRL_OTP4 + 4) >> 26) & 0x3F;
+        if (coarse == 0x3F) coarse = 0x1F;
+        sysctrl->DFLLVAL.reg = SYSCTRL_DFLLVAL_FINE(0x1FF) | SYSCTRL_DFLLVAL_COARSE(coarse);
         while (!(sysctrl->PCLKSR.reg & SYSCTRL_PCLKSR_DFLLRDY)) {}
 
         // Set the multiplier for USB SOF recovery
@@ -208,8 +211,8 @@ public:
         // Enable Closed Loop mode along with USBCRM
         sysctrl->DFLLCTRL.reg = SYSCTRL_DFLLCTRL_BPLCKC |
                         SYSCTRL_DFLLCTRL_CCDIS  | 
-                        //SYSCTRL_DFLLCTRL_USBCRM  
-                        //SYSCTRL_DFLLCTRL_MODE    
+                        SYSCTRL_DFLLCTRL_USBCRM |
+                        SYSCTRL_DFLLCTRL_MODE |
                         SYSCTRL_DFLLCTRL_ENABLE;
         while (!(sysctrl->PCLKSR.reg & SYSCTRL_PCLKSR_DFLLRDY)) {}
 
