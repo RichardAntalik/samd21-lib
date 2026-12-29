@@ -5,6 +5,7 @@
 #include "Types.h"
 #include "ResourceManager.h"
 #include "PinMap.h"
+#include "AdcController.h"
 
 // ============================================================================
 // Per-pin register page size on SAMD21 PORT (PINCFG byte + reserved space)
@@ -111,8 +112,9 @@ public:
     // and bring up the shared ADC peripheral so adc_read() works.
     //
     // First call enables the APB clock, routes GCLK0 (48 MHz) to the ADC,
-    // software-resets it and programs the fixed settings (1.0V internal
-    // reference, 12-bit result, 1/512 prescaler, 63 ADC-clock sampling).
+    // software-resets it and programs the fixed settings (VDDANA/2
+    // reference with GAIN_DIV2, 12-bit result, 1/32 prescaler (1.5 MHz
+    // ADC clock), 3 ADC-clock sample time).
     // The SAMD21 has a single ADC: calling use_adc() on another pin later
     // re-points the input mux there (last pin wins). Returns the pin for
     // chaining: chip.PA05.use_adc().adc_read()
@@ -399,19 +401,28 @@ public:
     // ADC/DAC read operations
     // =====================================================================
 
-    // Start a single conversion on the pin's ADC channel and block until
-    // it completes. Returns the 12-bit result (0..4095). If the channel
-    // was never selected (use_adc() not called) this just returns without
-    // converting.
+    Pin& start_sampling() const {
+        use_adc();
+        AdcController::start_conversion();
+        return *const_cast<Pin*>(this);
+    }
+
+    // Consume the conversion started by start_sampling(), or start one if
+    // none is pending for this pin's channel, and block until it completes.
+    // Returns the result (12 bits, or more with averaging/oversampling).
+    // Returns 0 if the ADC is not enabled.
     uint16_t adc_read() const {
         static_assert(adc_channel() != AdcChan::NONE,
             "Pin does not support ADC. Call use_adc() on an analog pin first.");
 
         if ((ADC->CTRLA.reg & ADC_CTRLA_ENABLE) == 0) return 0;
 
-        ADC->SWTRIG.bit.START = 1;
+        if (!AdcController::conversion_pending_for(static_cast<uint8_t>(adc_channel()))) {
+            AdcController::start_conversion();
+        }
         while (!ADC->INTFLAG.bit.RESRDY) {}
         ADC->INTFLAG.reg = ADC_INTFLAG_RESRDY;  // W1C - clear data-ready flag
+        AdcController::clear_conversion_pending();
         return ADC->RESULT.reg;
     }
 
@@ -485,38 +496,16 @@ private:
     // Bring up the (single shared) ADC peripheral and point its positive
     // mux at the given channel, leaving it enabled. On first use the clock
     // domains are set up, the peripheral is software-reset and the fixed
-    // settings programmed (1.0V internal reference, 12-bit result, 1/512
-    // prescaler, 63 ADC-clock sampling, negative input grounded). Later
+    // settings programmed (VDDANA/2 reference with GAIN_DIV2, 12-bit
+    // result, 1/32 prescaler, 3 ADC-clock sample time, negative input
+    // grounded). Later
     // calls only re-route the input mux - INPUTCTRL is write-synchronized,
     // so the new channel applies from the next conversion without stopping
     // the peripheral.
     static void configure_adc(AdcChan ch, bool first_use) {
-        PM->APBCMASK.reg |= PM_APBCMASK_ADC;
-        GCLK->CLKCTRL.reg = GCLK_CLKCTRL_ID_ADC | GCLK_CLKCTRL_GEN(0) | GCLK_CLKCTRL_CLKEN;
-        while (GCLK->STATUS.reg & GCLK_STATUS_SYNCBUSY) {}
-
-        if (first_use) {
-            ADC->CTRLA.bit.SWRST = 1;
-            while (ADC->STATUS.reg & ADC_STATUS_SYNCBUSY) {}
-            ADC->REFCTRL.reg  = ADC_REFCTRL_REFSEL_INT1V;               // 1.0V internal reference
-            ADC->CTRLB.reg    = ADC_CTRLB_PRESCALER_DIV512 | ADC_CTRLB_RESSEL_12BIT;
-            ADC->SAMPCTRL.reg = 0x3F;                                   // 63 ADC-clock sampling
-            ADC->INPUTCTRL.reg = ADC_INPUTCTRL_MUXNEG_GND | ADC_INPUTCTRL_GAIN_1X;
-        }
+        AdcController::bring_up(first_use);
 
         ADC->INPUTCTRL.reg = (ADC->INPUTCTRL.reg & ~ADC_INPUTCTRL_MUXPOS_Msk)
                             | ADC_INPUTCTRL_MUXPOS(static_cast<uint8_t>(ch));
-
-        if (first_use) {
-            ADC->CTRLA.reg |= ADC_CTRLA_ENABLE;
-            while (ADC->STATUS.reg & ADC_STATUS_SYNCBUSY) {}
-
-            // The first conversion after a reference change must not be used
-            // (datasheet 33.5), so run and throw one away to let the
-            // reference buffer settle.
-            ADC->SWTRIG.bit.START = 1;
-            while (!ADC->INTFLAG.bit.RESRDY) {}
-            ADC->INTFLAG.reg = ADC_INTFLAG_RESRDY;
-        }
     }
 };

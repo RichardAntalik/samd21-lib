@@ -38,6 +38,7 @@ extern "C" { void NVIC_EnableIRQ(IRQn_Type irq); }
 #include "Pin.h"
 #include "ResourceManager.h"
 #include "I2cMaster.h"
+#include "AdcController.h"
 #include "UsbPrint.h"
 
 #include <cstdint>
@@ -264,6 +265,12 @@ public:
 
     // Access the USB serial instance - provides print/println/read/available methods
     USBPrint usb;
+
+    // ADC configuration - reference, gain, clock, sample time,
+    // averaging, oversampling, offset/gain correction.
+    // The peripheral itself is brought up by the first use_adc() on a pin
+    // (or by the first chip.adc.* call); see AdcController.h.
+    AdcController adc;
 
     // Cooperative periodic callback scheduler - see Scheduler.h.
     // Register with chip.scheduler.every(ms, fn[, user]); advance with
