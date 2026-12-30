@@ -6,12 +6,13 @@
 #include "ResourceManager.h"
 #include "PinMap.h"
 #include "AdcController.h"
+#include "EicController.h"
 
 // ============================================================================
 // Per-pin register page size on SAMD21 PORT (PINCFG byte + reserved space)
 #define SAMD21_PORT_PIN_PAGE_SIZE PORT_PINCFG_OFFSET
 
-// IOBUS offset to PMUX register within each pin's page
+// APB offset to PMUX register within each pin's page
 #define SAMD21_PORT_PMUX_OFFSET     PORT_PMUX_OFFSET
 
 // Pin template class - Each pin is a unique type known at compile time
@@ -23,7 +24,7 @@ class Pin {
 public:
     // Pin index into PIN_MAP (0-31 for PORTA, 32-63 for PORTB)
     static constexpr uint8_t pin_map_index() {
-        return PortAddr == PORT_IOBUS_BASE_ADDR ? PinNum : 32 + PinNum;
+        return PortAddr == PORT_APB_BASE_ADDR ? PinNum : 32 + PinNum;
     }
 
     // =====================================================================
@@ -60,6 +61,11 @@ public:
 
     static constexpr uint8_t usb_func() {
         return PIN_MAP[pin_map_index()].usb_func;
+    }
+
+    // EIC external interrupt line for this pin (0-15), 0x1F if none
+    static constexpr uint8_t extint_line() {
+        return PIN_MAP[pin_map_index()].extint;
     }
 
     // =====================================================================
@@ -108,6 +114,61 @@ public:
     }
 
     // =====================================================================
+    // GPIO: use_in_pullup() - Configure as digital input with the internal
+    // pull-up enabled (PINCFG.PULLEN, OUT latch set high). Returns the pin
+    // for chaining.
+    // =====================================================================
+
+    Pin& use_in_pullup() const {
+        ResourceManager& rm = ResourceManager::instance();
+
+        if (rm.reserve_pmux(pin_map_index(), PinNum & 1) != Status::OK) {
+            return *const_cast<Pin*>(this);
+        }
+
+        volatile uint32_t* port_base = reinterpret_cast<volatile uint32_t*>(PortAddr);
+        port_base[PORT_OUTSET_OFFSET >> 2] = (1UL << PinNum); // OUT=1 so the pull-up drives the pin high
+        volatile uint8_t* pinconfig = reinterpret_cast<volatile uint8_t*>(PortAddr + PinNum + SAMD21_PORT_PIN_PAGE_SIZE);
+        *pinconfig = PORT_PINCFG_INEN | PORT_PINCFG_PULLEN; // Enable input and pull-up
+
+        return *const_cast<Pin*>(this);
+    }
+
+    // =====================================================================
+    // GPIO: on_falling()/on_rising()/on_change() - Attach an edge interrupt
+    // via the shared EIC peripheral. Takes a captureless lambda or function
+    // pointer; it runs in interrupt context, so keep it short and
+    // non-blocking. The pin must already be configured as an input
+    // (use_in()/use_in_pullup()); on_*() also routes the pin to the EIC
+    // (PMUX Function A + PMUXEN) so the edge detector sees the pin signal.
+    // Returns the pin for chaining.
+    // =====================================================================
+
+    Pin& on_falling(EicController::Callback fn) const {
+        static_assert(extint_line() != EXTINT_NONE,
+            "Pin has no EIC interrupt line on this chip.");
+        route_to_eic();
+        EicController::attach(extint_line(), EicController::Sense::FALL, fn);
+        return *const_cast<Pin*>(this);
+    }
+
+    Pin& on_rising(EicController::Callback fn) const {
+        static_assert(extint_line() != EXTINT_NONE,
+            "Pin has no EIC interrupt line on this chip.");
+        route_to_eic();
+        EicController::attach(extint_line(), EicController::Sense::RISE, fn);
+        return *const_cast<Pin*>(this);
+    }
+
+    Pin& on_change(EicController::Callback fn) const {
+        static_assert(extint_line() != EXTINT_NONE,
+            "Pin has no EIC interrupt line on this chip.");
+        route_to_eic();
+        EicController::attach(extint_line(), EicController::Sense::CHANGE, fn);
+        return *const_cast<Pin*>(this);
+    }
+
+    // =====================================================================
     // ADC: use_adc() - Configure as analog input with compile-time check,
     // and bring up the shared ADC peripheral so adc_read() works.
     //
@@ -116,8 +177,8 @@ public:
     // reference with GAIN_DIV2, 12-bit result, 1/32 prescaler (1.5 MHz
     // ADC clock), 3 ADC-clock sample time).
     // The SAMD21 has a single ADC: calling use_adc() on another pin later
-    // re-points the input mux there (last pin wins). Returns the pin for
-    // chaining: chip.PA05.use_adc().adc_read()
+    // re-points the input mux there (adc_read() also re-points as needed).
+    // Returns the pin for chaining: chip.PA05.use_adc().adc_read()
     // =====================================================================
 
     Pin& use_adc() const {
@@ -340,7 +401,7 @@ public:
     // =====================================================================
 
     Pin& use_usb() const {
-        static_assert(PortAddr == PORT_IOBUS_BASE_ADDR && (PinNum == 24 || PinNum == 25),
+        static_assert(PortAddr == PORT_APB_BASE_ADDR && (PinNum == 24 || PinNum == 25),
             "USB requires PA24 (DM) or PA25 (DP). Use chip.PA24.use_usb() and chip.PA25.use_usb().");
 
         static_assert(usb_func() == PORT_PMUX_PMUXE_F_Val,
@@ -418,6 +479,8 @@ public:
         if ((ADC->CTRLA.reg & ADC_CTRLA_ENABLE) == 0) return 0;
 
         if (!AdcController::conversion_pending_for(static_cast<uint8_t>(adc_channel()))) {
+            ADC->INPUTCTRL.reg = (ADC->INPUTCTRL.reg & ~ADC_INPUTCTRL_MUXPOS_Msk)
+                                | ADC_INPUTCTRL_MUXPOS(static_cast<uint8_t>(adc_channel()));
             AdcController::start_conversion();
         }
         while (!ADC->INTFLAG.bit.RESRDY) {}
@@ -444,6 +507,21 @@ private:
     // =====================================================================
     // Clock and peripheral helpers
     // =====================================================================
+
+    // Route this pin's PAD to the EIC: PMUX nibble = Function A (EXTINT) and
+    // PINCFG.PMUXEN = 1. Read-modify-write so INEN/PULLEN (set by
+    // use_in()/use_in_pullup()) are preserved - level() keeps working for
+    // callbacks that read pin state in interrupt context.
+    void route_to_eic() const {
+        volatile uint8_t* pmux = reinterpret_cast<volatile uint8_t*>(PortAddr + (PinNum / 2) + SAMD21_PORT_PMUX_OFFSET);
+        volatile uint8_t* pinconfig = reinterpret_cast<volatile uint8_t*>(PortAddr + PinNum + SAMD21_PORT_PIN_PAGE_SIZE);
+        if (PinNum & 1) {
+            *pmux = (*pmux & 0x0F) | (PORT_PMUX_PMUXO_A_Val << 4);
+        } else {
+            *pmux = (*pmux & 0xF0) | PORT_PMUX_PMUXE_A_Val;
+        }
+        *pinconfig |= PORT_PINCFG_PMUXEN;
+    }
 
     static void enable_clock(uint32_t mask) {
         PM->APBCMASK.reg |= mask;

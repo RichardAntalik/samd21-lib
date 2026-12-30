@@ -4,6 +4,7 @@ set(CHIP_SOURCES
     startup.cpp
     VectorTable.cpp
     RuntimeSupport.cpp
+    EicController.cpp
 )
 
 add_library(chip_lib ${CHIP_SOURCES})
