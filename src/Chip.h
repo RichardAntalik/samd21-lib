@@ -169,11 +169,12 @@ public:
     void usb_init() {
         chip_usb_cdc.usb_init();
 
-        // SysTick: COUNTFLAG used by delay(). Handler is stubbed.
+        // SysTick: 1 ms tick. Handler (VectorTable.cpp) bumps millis() and
+        // runs the RUN_AS_ISR scheduler pool; COUNTFLAG is used by delay().
         SysTick->LOAD = (48000000UL / 1000UL) - 1UL;
         SysTick->VAL  = 0UL;
         SysTick->CTRL = SysTick_CTRL_CLKSOURCE_Msk   // CPU clock (48MHz)
-                        | SysTick_CTRL_TICKINT_Msk   // Enable interrupt (handler is stubbed)
+                        | SysTick_CTRL_TICKINT_Msk   // Enable interrupt
                         | SysTick_CTRL_ENABLE_Msk;   // Start timer
     }
 
@@ -272,9 +273,10 @@ public:
     // (or by the first chip.adc.* call); see AdcController.h.
     AdcController adc;
 
-    // Cooperative periodic callback scheduler - see Scheduler.h.
-    // Register with chip.scheduler.every(ms, fn[, user]); advance with
-    // chip.scheduler.tick() once per loop().
+    // Periodic callback scheduler - see Scheduler.h.
+    // Register with chip.scheduler.every(ms, fn[, user][, mode]).
+    // LOOP mode (default): fire with chip.scheduler.tick() once per loop().
+    // RUN_AS_ISR mode: fired automatically from the 1 ms SysTick ISR.
     Scheduler scheduler;
 
     Chip() = default;

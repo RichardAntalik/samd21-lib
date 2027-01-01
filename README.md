@@ -67,32 +67,46 @@ subclass gets it for free).
 - `delay(ms)` - blocking (interrupts still fire; USB stays alive)
 - `millis`/`delay` live in `src/time.h`
 
-### Scheduler (cooperative periodic callbacks)
+### Scheduler (periodic callbacks, two execution contexts)
 
 ```cpp
 // setup()
-chip.scheduler.every(200, control);                       // void(*)()
-chip.scheduler.every(500, [](){ chip.PA10.toggle(); });   // no-capture lambda
-chip.scheduler.every(200, fn, user_data);                 // (void*) + userdata
+chip.scheduler.every(200, control);                        // void(*)(), LOOP mode
+chip.scheduler.every(500, [](){ chip.PA10.toggle(); });    // no-capture lambda
+chip.scheduler.every(200, fn, user_data);                  // (void*) + userdata
+chip.scheduler.every(1, fast_ctrl, Scheduler::RUN_AS_ISR); // strict, < 1 ms
 
-// loop() - the ONLY integration point
+// loop() - the integration point for LOOP-mode timers
 void loop() {
     chip.scheduler.tick();
     ...
 }
 ```
 
-- Callbacks fire **in `loop()` context, never in an ISR** - I2C/ADC/USB/
-  `printf` are all safe. Nothing fires while the loop blocks in `delay()`.
+- `LOOP` mode (default) - cooperative scheduler: `tick()` from `loop()`
+  fires due callbacks in loop context. I2C/ADC/USB/`printf` are all safe
+  and may take their time; all due LOOP callbacks fire at once, in slot
+  order. Nothing fires while the loop blocks in `delay()`.
+- `RUN_AS_ISR` mode - fired by the 1 ms SysTick ISR, which preempts the
+  loop: strict timers (e.g. a 1 kHz control loop) run even while the loop
+  is blocked or busy inside a slow LOOP callback, and slow LOOP work can
+  never eat the 1 ms ISR budget. Strict contract: the callback must finish
+  well under 1 ms and must not block (no `delay()`, no long I2C transfers).
+  SysTick is not preempted by peripheral ISRs, so an overrunning ISR
+  callback delays everything else.
+- Same-period `RUN_AS_ISR` registrations are **staggered**: each new one
+  is phase-shifted by period/8 per existing same-period sibling, so two
+  100 ms ISR timers fire at +0 ms and +12 ms instead of together. Periods
+  below 8 ms can't be staggered - all 1 kHz callbacks share every tick.
 - `every()` returns an `EveryHandle`; `handle.cancel()` frees the slot.
-  8 slots total; when exhausted `every()` returns an invalid handle.
+  8 slots total (shared by both modes); when exhausted `every()` returns
+  an invalid handle. Registration is IRQ-safe; each tick pass is
+  re-entrancy guarded (the two pools are independent, so a slow LOOP
+  callback can never block an ISR tick).
 - `ms == 0` fires once per new millisecond. The first fire is `ms` after
-  registration. Missed deadlines fire once and the phase catches up - no
-  burst of catch-up calls. Millis arithmetic is wraparound-safe.
-- Why not a hardware timer: this keeps user code out of interrupt context
-  (no priority/ISR-size concerns, no peripheral stolen from the resource
-  manager). If "fire while `delay()` blocks" is ever needed, the extension
-  is a dedicated TC whose ISR only sets a pending flag - same API.
+  registration (plus the ISR stagger offset). Missed deadlines fire once
+  and the phase catches up - no burst of catch-up calls. Millis arithmetic
+  is wraparound-safe.
 
 ### SerialConsole
 

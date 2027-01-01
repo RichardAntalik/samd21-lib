@@ -106,6 +106,6 @@ void setup() {
 }
 
 void loop() {
-    chip.scheduler.tick();
+    chip.scheduler.tick(); // fires LOOP-mode timers; RUN_AS_ISR ones fire from the ISR
     console.handleInput();
 }

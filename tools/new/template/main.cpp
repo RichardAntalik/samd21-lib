@@ -6,7 +6,9 @@
 // Pin API (compile-time checks, chainable):
 //   chip.PA10.use_out();  chip.PA08.use_pwm(1000).duty(0.5f);
 //   chip.PA05.use_adc().adc_read();
-// Periodic work:  chip.scheduler.every(ms, fn) + chip.scheduler.tick() in loop().
+// Periodic work:  chip.scheduler.every(ms, fn) + chip.scheduler.tick() in loop();
+//                 add Scheduler::RUN_AS_ISR for strict <1 ms callbacks fired
+//                 automatically from the SysTick ISR.
 // Printing:       Serial.printf("x = %.2f\n", x);   global printf() also works.
 
 #include "Chip.h"
@@ -17,6 +19,6 @@ void setup() {
 }
 
 void loop() {
-    chip.scheduler.tick();
+    chip.scheduler.tick(); // fires LOOP-mode timers; RUN_AS_ISR ones fire from the ISR
     // Serial.printf("up %lu ms\n", (unsigned long)millis());
 }

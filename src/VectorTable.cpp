@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include "UsbCDC.h"
+#include "Chip.h"
 #include "libs/cmsis/samd21a/include/samd21e18a.h"
 #include "libs/cmsis/Core/Include/cmsis_gcc.h"
 #include "time.h"
@@ -52,9 +53,15 @@ __attribute__((weak, alias("Default_Handler"))) void EIC_Handler(void);
 __attribute__((weak, alias("Default_Handler"))) void NVMCTRL_Handler(void);
 __attribute__((weak, alias("Default_Handler"))) void DMAC_Handler(void);
 
-// SysTick — fires every 1 ms (see Chip::usb_init()). Bumps the millis counter.
+// SysTick — fires every 1 ms (see Chip::usb_init()). Bumps the millis counter
+// and runs the RUN_AS_ISR scheduler pool (chip.scheduler.tick_isr()), so
+// strict timers fire independently of the main loop — even while the loop is
+// blocked in delay() or stuck inside a slow LOOP-mode callback. Callbacks run
+// here in ISR context: keep them well under 1 ms and non-blocking; SysTick
+// cannot be preempted by peripheral ISRs while one is running.
 void SysTick_Handler(void) {
     s_millis_counter++;
+    chip.scheduler.tick_isr();
 }
 
 __attribute__((weak, alias("Default_Handler"))) void EVSYS_Handler(void);
