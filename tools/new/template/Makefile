@@ -17,7 +17,7 @@ CMAKE = cmake -S $(ROOT) -B $(BUILD) \
     -DSAMD21_LIB=$(SAMD21_LIB) \
     -DPROFILE=$(SPEED)
 
-.PHONY: all debug flash clean
+.PHONY: all debug flash flash-cdc clean
 
 all:
 	$(CMAKE) && cmake --build $(BUILD)
@@ -26,6 +26,9 @@ debug:
 	$(MAKE) SPEED=debug all
 
 flash: all
+	$(SAMD21_LIB)/tools/build/uf2flash.py $(BUILD)/firmware.bin
+
+flash-cdc: all
 	$(SAMD21_LIB)/tools/build/upload.sh $(BUILD)/firmware.bin
 
 clean:

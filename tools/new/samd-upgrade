@@ -1,0 +1,61 @@
+#!/bin/bash
+# ============================================================================
+# samd-upgrade - update existing SAMD21 app projects to the current template.
+# Regenerates the generated glue (Makefile, CMakeLists.txt) from
+# tools/new/template and refreshes openocd.cfg from the library's debug
+# tools. Project code (main.cpp, libs.cmake, build/) is never touched.
+#
+# Usage:  samd-upgrade <project-dir> [<project-dir> ...]
+#
+# For each project:
+#   - existing Makefile / CMakeLists.txt / openocd.cfg are backed up to
+#     *.bak (the first backup is kept; later runs never overwrite it)
+#   - the project name and the SAMD21_LIB path already stamped in the old
+#     Makefile are preserved
+#
+# Tip: symlink into your PATH (e.g. ln -s <lib>/tools/new/samd-upgrade ~/.local/bin/).
+# ============================================================================
+set -e
+
+usage() { echo "Usage: samd-upgrade <project-dir> [...]" >&2; exit 1; }
+[ $# -ge 1 ] || usage
+
+LIB="$(cd "$(dirname "$0")/../.." && pwd)"
+TPL="$LIB/tools/new/template"
+[ -d "$TPL" ] || { echo "error: template not found: $TPL" >&2; exit 1; }
+
+for PROJ in "$@"; do
+    PROJ="$(cd "$PROJ" 2>/dev/null && pwd)" || { echo "error: dir not found: $PROJ" >&2; exit 1; }
+    MK="$PROJ/Makefile"
+    [ -f "$MK" ] || { echo "error: $PROJ: no Makefile" >&2; exit 1; }
+    grep -q "SAMD21_LIB" "$MK" || {
+        echo "error: $PROJ: Makefile has no SAMD21_LIB - not a samd project, refusing" >&2
+        exit 1
+    }
+
+    # Preserve the project name and the library path stamped in the old files
+    NAME="$(sed -n 's/^# \([A-Za-z0-9_-]*\) - SAMD21 app project.*/\1/p' "$MK" | head -n1)"
+    [ -n "$NAME" ] || NAME="$(basename "$PROJ")"
+    OLD_LIB="$(sed -n 's/^[[:space:]]*SAMD21_LIB := \(.*\)$/\1/p' "$MK" | head -n1)"
+    KEEP_LIB="${OLD_LIB:-$LIB}"
+
+    # Back up (first backup wins), then regenerate the glue
+    for f in Makefile CMakeLists.txt openocd.cfg; do
+        if [ -f "$PROJ/$f" ] && [ ! -f "$PROJ/$f.bak" ]; then
+            cp -p "$PROJ/$f" "$PROJ/$f.bak"
+        fi
+    done
+    sed -e "s/__NAME__/$NAME/g" -e "s|__LIB__|$KEEP_LIB|g" "$TPL/Makefile" > "$MK"
+    sed -e "s/__NAME__/$NAME/g" -e "s|__LIB__|$KEEP_LIB|g" "$TPL/CMakeLists.txt" > "$PROJ/CMakeLists.txt"
+    cp -p "$LIB/tools/debug/openocd.cfg" "$PROJ/openocd.cfg"
+
+    echo "Upgraded: $PROJ"
+    echo "  name: $NAME"
+    echo "  SAMD21_LIB kept as: $KEEP_LIB"
+    if [ "$KEEP_LIB" != "$LIB" ]; then
+        echo "  (current library is $LIB - override with make SAMD21_LIB=... if needed)"
+    fi
+done
+
+echo
+echo "Done. Backups are *.bak (first backup kept). main.cpp and libs.cmake were not touched."
